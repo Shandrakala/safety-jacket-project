@@ -1,0 +1,140 @@
+#include <ESP8266WiFi.h>
+#include "Adafruit_MQTT.h"
+#include "Adafruit_MQTT_Client.h"
+#include <TinyGPS++.h>
+#include <SoftwareSerial.h>
+#include <OneWire.h>
+#include <DallasTemperature.h>
+#include <Wire.h>
+#define ONE_WIRE_BUS 2
+
+OneWire oneWire(ONE_WIRE_BUS);
+DallasTemperature sensors(&oneWire);
+float DS18B20Data_C;
+int mydemp = 0;
+TinyGPSPlus gps;
+SoftwareSerial _GPS(12, 13);//RX,TX
+
+WiFiClient client;
+
+const double HOME_LAT = 11.9292124;
+const double HOME_LNG = 79.4858809;
+
+Adafruit_MQTT_Client mqtt(&client, "io.adafruit.com", 1883, "livetrack007", "462681144b7748f68f80a924c38190a8");
+Adafruit_MQTT_Publish gpslat = Adafruit_MQTT_Publish(&mqtt, "livetrack007" "/feeds/gpslat");
+Adafruit_MQTT_Publish gpslng = Adafruit_MQTT_Publish(&mqtt, "livetrack007" "/feeds/gpslng");
+Adafruit_MQTT_Publish gpslatlng = Adafruit_MQTT_Publish(&mqtt, "livetrack007" "/feeds/gpslatlng/csv");
+Adafruit_MQTT_Publish homelat = Adafruit_MQTT_Publish(&mqtt, "livetrack007" "/feeds/homelat");
+Adafruit_MQTT_Publish homelong = Adafruit_MQTT_Publish(&mqtt, "livetrack007" "/feeds/homelong");
+Adafruit_MQTT_Publish temp = Adafruit_MQTT_Publish(&mqtt, "livetrack007" "/feeds/temp");
+Adafruit_MQTT_Publish mydata = Adafruit_MQTT_Publish(&mqtt, "livetrack007" "/feeds/mydata");
+
+unsigned char Buff[250];                             //  livetrack1
+unsigned char BuffIndex;
+String voice;
+
+float GPSlat;
+float GPSlng;
+
+void setup() {
+  Serial.begin(115200);
+  _GPS.begin(9600);
+  sensors.begin();
+  Wire.begin(D1, D2);
+  WiFi.begin("embedded", "12345678");
+}
+static void smartDelay(unsigned long ms) {
+  unsigned long start = millis();
+  do  {
+    while (_GPS.available())
+      gps.encode(_GPS.read());
+  } while (millis() - start < ms);
+}
+void MQTT_connect() {
+  int8_t ret;
+  if (mqtt.connected()) {
+    return;
+  }
+  uint8_t retries = 3;
+  while ((ret = mqtt.connect()) != 0) {
+    mqtt.connectErrorString(ret);
+    mqtt.disconnect();
+    delay(5000);  // wait 5 seconds
+    retries--;
+    if (retries == 0) {
+      while (1);
+    }
+  }
+}
+void loop() {
+  smartDelay(500);
+  MQTT_connect();
+
+  sensors.requestTemperatures();
+  DS18B20Data_C = sensors.getTempCByIndex(0);
+  temp.publish(DS18B20Data_C, 2);//mydemp
+  mydata.publish(mydemp);//mydemp
+  float Distance_To_Home;
+  float GPSlat = gps.location.lat();
+  float GPSlng = gps.location.lng();
+  float GPSalt = (gps.altitude.feet());
+  Distance_To_Home = (unsigned long)TinyGPSPlus::distanceBetween(gps.location.lat(), gps.location.lng(), HOME_LAT, HOME_LNG);
+
+  String msg = "LATITUDE:" + String(GPSlat) + ",LONGITUDE:" + String(GPSlng) + "#";
+  Wire.beginTransmission(8);
+  char* text;
+  Wire.println(msg);
+  Wire.endTransmission();
+
+  homelat.publish(HOME_LAT, 6);
+  homelong.publish(HOME_LNG, 6);
+
+
+  Serial.print("gps lat: ");
+  Serial.println(GPSlat);
+  Serial.print("gps lag: ");
+  Serial.println(GPSlng);
+  Serial.print("gps lat & lan :");
+  Serial.println(GPSalt);
+
+  Serial.print("Temperature :");
+  Serial.println(mydemp);
+  Serial.println();
+  char gpsbuffer[30];
+  char *p = gpsbuffer;
+
+  dtostrf(Distance_To_Home, 3, 4, p);
+  p += strlen(p);
+  p[0] = ','; p++;
+
+  dtostrf(GPSlat, 3, 6, p);
+  p += strlen(p);
+  p[0] = ','; p++;
+
+  dtostrf(GPSlng, 3, 6, p);
+  p += strlen(p);
+  p[0] = ','; p++;
+
+  dtostrf(GPSalt, 2, 1, p);
+  p += strlen(p);
+
+  p[0] = 0;
+
+  if ((GPSlng != 0) && (GPSlat != 0))
+  {
+    gpslatlng.publish(gpsbuffer);
+  }
+  gpslng.publish(GPSlng, 6);
+  if (! gpslat.publish(GPSlat, 6))
+  {
+  }
+  else
+  {
+  }
+  delay(1000);
+  if (millis() > 5000 && gps.charsProcessed() < 10)
+    smartDelay(500);
+  delay(15000);
+
+  mydemp++;
+}
